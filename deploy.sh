@@ -7,6 +7,7 @@ git pull origin main
 # Deploy Frontend build if present
 if [ -d "frontend/dist" ]; then
     echo "Updating frontend build in public_html..."
+    rm -rf /home/decodexe/public_html/assets/*
     cp -a frontend/dist/. /home/decodexe/public_html/
     cp /home/decodexe/public_html/index.html /home/decodexe/public_html/200.html 2>/dev/null || true
 fi

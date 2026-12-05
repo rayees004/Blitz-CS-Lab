@@ -1,6 +1,24 @@
+Options -Indexes
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
+
+  # Reject unknown Host headers before routing (F-09)
+  RewriteCond %{HTTP_HOST} !^(www\.)?decodexe\.com(:(80|443))?$ [NC]
+  RewriteRule ^ - [R=400,L]
+
+  # Enforce HTTPS while keeping AutoSSL ACME HTTP-01 challenges reachable (F-02, I-01)
+  RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+  # Block LiteSpeed autoindex helper and hidden dotfiles except .well-known/ (F-05, F-14)
+  RewriteRule ^_autoindex/ - [F,L]
+  RewriteCond %{REQUEST_URI} !^/\.well-known/
+  RewriteRule (^\.|/\.) - [F,L]
+
   RewriteRule ^media/(.*)$ https://backend.decodexe.com/media/$1 [R=301,L]
   RewriteRule ^api/(.*)$ https://backend.decodexe.com/api/$1 [R=301,L]
   RewriteRule ^index\.html$ - [L]
@@ -9,9 +27,18 @@
   RewriteRule . /index.html [L]
 </IfModule>
 
-# Always revalidate the app shell so browsers pick up a new deploy immediately;
-# hashed build assets never change, so they can be cached for a long time.
+# Security headers and cache control (F-02, F-06, F-09).
+# CSP starts in Report-Only mode so inline React styles, Google Fonts,
+# uploaded lab media, and YouTube/Vimeo embeds are verified before enforcing.
 <IfModule mod_headers.c>
+  Header always unset X-Powered-By
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  Header always set X-Frame-Options "DENY"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  Header always set Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://backend.decodexe.com https:; media-src 'self' https://backend.decodexe.com https:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https://backend.decodexe.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
   <FilesMatch "^(index|200)\.html$">
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>

@@ -1027,7 +1027,7 @@ function AddLabModalContent({ onClose, onLabCreated, initialLab = null, initialC
                   </label>
                   <input
                     type="url"
-                    placeholder="e.g. https://vulnerable-site.com or http://target-app.internal:8080"
+                    placeholder="e.g. https://lab-target.example"
                     value={form.target_url}
                     onChange={(e) => updateField("target_url", e.target.value)}
                     style={{
@@ -1087,7 +1087,7 @@ function AddLabModalContent({ onClose, onLabCreated, initialLab = null, initialC
                 </label>
                 <textarea
                   rows={4}
-                  placeholder={`Step 1: Install Docker Desktop and Python 3.11\nStep 2: Unzip the lab source code or clone the repository\nStep 3: Run the setup command to start the vulnerable container\nStep 4: Navigate to http://localhost:8080 and begin testing`}
+                  placeholder={`Step 1: Install Docker Desktop and Python 3.11\nStep 2: Unzip the lab source code or clone the repository\nStep 3: Run the setup command to start the lab container\nStep 4: Open the lab URL in your browser and begin testing`}
                   value={form.setup_guide}
                   onChange={(e) => updateField("setup_guide", e.target.value)}
                   style={{

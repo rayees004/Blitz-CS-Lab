@@ -37,9 +37,15 @@ SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-!ccx0ozh=##v5(q**4zyb1@xkt
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DEBUG', 'False').lower() in ('true', '1', 't')
+IS_TESTING = 'test' in sys.argv
 
-_allowed = os.getenv('ALLOWED_HOSTS', '*')
+_default_hosts = '*' if DEBUG else 'decodexe.com,www.decodexe.com,backend.decodexe.com'
+_allowed = os.getenv('ALLOWED_HOSTS', _default_hosts)
 ALLOWED_HOSTS = [h.strip() for h in _allowed.split(',') if h.strip()]
+if not DEBUG and (not ALLOWED_HOSTS or ALLOWED_HOSTS == ['*']):
+    ALLOWED_HOSTS = ['decodexe.com', 'www.decodexe.com', 'backend.decodexe.com']
+if IS_TESTING and 'testserver' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append('testserver')
 
 
 # Application definition
@@ -63,6 +69,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'blitz_backend.middleware.AdminSecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -171,35 +178,70 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 AUTH_USER_MODEL = 'accounts.User'
 
-CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOWED_ORIGINS = [
+
+_default_prod_origins = [
     'https://decodexe.com',
-    'http://decodexe.com',
     'https://www.decodexe.com',
-    'http://www.decodexe.com',
     'https://backend.decodexe.com',
-    'http://backend.decodexe.com',
+]
+_dev_origins = [
     'http://localhost:5173',
     'http://localhost:3000',
     'http://127.0.0.1:5173',
+    'http://127.0.0.1:3000',
 ]
 
-CSRF_TRUSTED_ORIGINS = [
-    'https://decodexe.com',
-    'http://decodexe.com',
-    'https://www.decodexe.com',
-    'http://www.decodexe.com',
-    'https://backend.decodexe.com',
-    'http://backend.decodexe.com',
-]
+_env_cors = os.getenv('CORS_ALLOWED_ORIGINS', '').strip()
+if _env_cors:
+    CORS_ALLOWED_ORIGINS = [o.strip() for o in _env_cors.split(',') if o.strip()]
+else:
+    CORS_ALLOWED_ORIGINS = _default_prod_origins + (_dev_origins if (DEBUG or IS_TESTING) else [])
+
+_env_csrf = os.getenv('CSRF_TRUSTED_ORIGINS', '').strip()
+if _env_csrf:
+    CSRF_TRUSTED_ORIGINS = [o.strip() for o in _env_csrf.split(',') if o.strip()]
+else:
+    CSRF_TRUSTED_ORIGINS = _default_prod_origins + (_dev_origins if (DEBUG or IS_TESTING) else [])
 
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REDIRECT_EXEMPT = [r'^\.well-known/acme-challenge/']
+
+if not DEBUG and not IS_TESTING:
+    SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'True').lower() in ('true', '1', 't')
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+else:
+    SECURE_SSL_REDIRECT = False
+    SESSION_COOKIE_SECURE = False
+    CSRF_COOKIE_SECURE = False
+
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+# Rotated Django Admin path (override via DJANGO_ADMIN_PATH in production .env)
+_raw_admin_path = os.getenv('DJANGO_ADMIN_PATH', 'blitz-ctrl-9f4e2a8c/admin/').strip().lstrip('/')
+if not _raw_admin_path.endswith('/'):
+    _raw_admin_path += '/'
+DJANGO_ADMIN_PATH = _raw_admin_path
+DJANGO_ADMIN_BASE_URL = os.getenv('DJANGO_ADMIN_BASE_URL', '').strip()
+
+# Optional comma-separated IP/CIDR allowlist for Django Admin
+_admin_ips = os.getenv('ADMIN_ALLOWED_IPS', '').strip()
+ADMIN_ALLOWED_IPS = [ip.strip() for ip in _admin_ips.split(',') if ip.strip()]
+
+# Login brute-force lockout (5 consecutive failures -> 15-minute lockout)
+LOGIN_FAILURE_LIMIT = int(os.getenv('LOGIN_FAILURE_LIMIT', '5'))
+LOGIN_LOCKOUT_SECONDS = int(os.getenv('LOGIN_LOCKOUT_SECONDS', '900'))
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
-        'rest_framework.authentication.SessionAuthentication',
+        'blitz_backend.authentication.CookieSessionAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',

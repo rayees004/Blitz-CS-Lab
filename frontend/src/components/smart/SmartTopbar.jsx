@@ -1,6 +1,5 @@
 import React from "react";
 import { Bell, Shield, ExternalLink, Eye } from "lucide-react";
-import { DJANGO_ADMIN_URL } from "../../api/client";
 import "./smart.css";
 
 const ROLE_BADGE = {
@@ -13,21 +12,29 @@ const ROLE_BADGE = {
  * Smart UI top bar for every role.
  * canAccessDjangoAdmin / onPreviewStudent: admin console quick actions (left side).
  */
-export default function SmartTopbar({ name, role, userType = "student", canAccessDjangoAdmin = false, onPreviewStudent = null }) {
+export default function SmartTopbar({
+  name,
+  role,
+  userType = "student",
+  canAccessDjangoAdmin = false,
+  djangoAdminUrl = "",
+  onPreviewStudent = null,
+}) {
   const badge = ROLE_BADGE[userType] || ROLE_BADGE.student;
-  const hasActions = canAccessDjangoAdmin || onPreviewStudent;
+  const showDjangoAdmin = Boolean(canAccessDjangoAdmin && djangoAdminUrl);
+  const hasActions = showDjangoAdmin || onPreviewStudent;
 
   return (
     <header className="smart-topbar smart-ui">
       {hasActions && (
         <div className="smart-top-actions">
-          {canAccessDjangoAdmin && (
+          {showDjangoAdmin && (
             <a
               className="smart-top-action is-django"
-              href={DJANGO_ADMIN_URL}
+              href={djangoAdminUrl}
               target="_blank"
               rel="noopener noreferrer"
-              title="Open Django Administration Panel (/admin/)"
+              title="Open Django Administration Panel"
             >
               <Shield size={13} />
               <span>Django Admin</span>

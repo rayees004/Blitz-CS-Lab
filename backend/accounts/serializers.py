@@ -1,7 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
-from rest_framework.authtoken.models import Token
 from .models import User
 
 
@@ -275,41 +274,30 @@ class LoginSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, style={'input_type': 'password'})
 
     def validate(self, attrs):
-        email_or_username = attrs.get('email') or attrs.get('username')
+        email_or_username = (attrs.get('email') or attrs.get('username') or '').strip()
         password = attrs.get('password')
 
         if not email_or_username or not password:
-            raise serializers.ValidationError('Both email/username and password are required.')
+            raise serializers.ValidationError('Invalid credentials.')
 
+        request = self.context.get('request')
         user = None
 
         # Check if login with email
         if '@' in email_or_username:
-            try:
-                user_obj = User.objects.get(email__iexact=email_or_username.strip())
-                user = authenticate(username=user_obj.username, password=password)
-            except User.DoesNotExist:
-                user = None
-            except User.MultipleObjectsReturned:
-                user_obj = User.objects.filter(email__iexact=email_or_username.strip()).first()
-                if user_obj:
-                    user = authenticate(username=user_obj.username, password=password)
+            user_obj = User.objects.filter(email__iexact=email_or_username).first()
+            if user_obj:
+                user = authenticate(request=request, username=user_obj.username, password=password)
 
         # If not matched or no '@', authenticate with username directly
         if user is None:
-            user = authenticate(username=email_or_username.strip(), password=password)
+            user = authenticate(request=request, username=email_or_username, password=password)
 
-        if not user:
-            raise serializers.ValidationError('Invalid credentials. Please check your email/username and password.')
-
-        if not user.is_active:
-            raise serializers.ValidationError('This user account is inactive.')
-
-        token, _ = Token.objects.get_or_create(user=user)
+        if not user or not user.is_active:
+            raise serializers.ValidationError('Invalid credentials.')
 
         return {
             'user': user,
-            'token': token.key,
         }
 
 

@@ -12,7 +12,7 @@ import SmartTopbar from "./src/components/smart/SmartTopbar";
 import Login from "./src/components/auth/Login";
 import Placeholder from "./src/components/common/Placeholder";
 
-import { logoutUser, getStoredUser, checkTokenValidity } from "./src/api/auth";
+import { logoutUser, fetchCurrentSession, clearLegacyStorage } from "./src/api/auth";
 
 // Student Views
 import StudentDashboard from "./src/components/student/StudentDashboard";
@@ -65,13 +65,9 @@ export * from "./src/constants/theme";
 export * from "./src/data/mockData";
 
 export default function BlitzCyberLab() {
-  const [currentUser, setCurrentUser] = useState(() => getStoredUser());
-  const [stage, setStage] = useState(() => {
-    const user = getStoredUser();
-    if (user?.user_type === "admin" || user?.user_type === "instructor") return "admin";
-    if (user?.user_type === "student") return "student";
-    return "login";
-  });
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [stage, setStage] = useState("login");
   const [studentPage, setStudentPage] = useState("dashboard");
   const [adminPage, setAdminPage] = useState("a-dashboard");
   const [activeLab, setActiveLab] = useState(null);
@@ -81,7 +77,9 @@ export default function BlitzCyberLab() {
   const [sessionNotice, setSessionNotice] = useState(null);
 
   React.useEffect(() => {
-    // 1. Listen for global token expiry / 401 unauthorized events
+    clearLegacyStorage();
+
+    // 1. Listen for global session expiry / 401 unauthorized events
     const handleAuthExpired = () => {
       setCurrentUser(null);
       setSessionNotice("Your session has expired. Please log in again to continue.");
@@ -90,16 +88,22 @@ export default function BlitzCyberLab() {
 
     window.addEventListener("blitz:auth_expired", handleAuthExpired);
 
-    // 2. On app load/refresh, verify stored token validity with backend
-    if (getStoredUser()) {
-      checkTokenValidity().then((isValid) => {
-        if (!isValid) {
-          handleAuthExpired();
-        }
-      });
-    }
+    // 2. On app load/refresh, hydrate session from HttpOnly cookie via backend
+    let mounted = true;
+    fetchCurrentSession().then(({ valid, user }) => {
+      if (!mounted) return;
+      if (valid && user) {
+        setCurrentUser(user);
+        setStage(user.user_type === "admin" || user.user_type === "instructor" ? "admin" : "student");
+      } else {
+        setCurrentUser(null);
+        setStage("login");
+      }
+      setAuthChecking(false);
+    });
 
     return () => {
+      mounted = false;
       window.removeEventListener("blitz:auth_expired", handleAuthExpired);
     };
   }, []);
@@ -152,6 +156,25 @@ export default function BlitzCyberLab() {
     }
   };
 
+  if (authChecking) {
+    return (
+      <div
+        style={{
+          fontFamily: sans,
+          background: C.bg,
+          color: C.mid,
+          height: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontSize: 13,
+        }}
+      >
+        Loading session...
+      </div>
+    );
+  }
+
   if (effectiveStage === "login") {
     return (
       <div style={{ fontFamily: sans }}>
@@ -196,6 +219,7 @@ export default function BlitzCyberLab() {
           viewMode="admin"
           tagline={isAdmin ? "Admin Console" : "Instructor Console"}
           canAccessDjangoAdmin={isAdmin}
+          djangoAdminUrl={currentUser?.admin_url || ""}
         />
         <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, height: "100%" }}>
           <SmartTopbar
@@ -203,6 +227,7 @@ export default function BlitzCyberLab() {
             role={roleTitle}
             userType={isAdmin ? "admin" : "instructor"}
             canAccessDjangoAdmin={isAdmin}
+            djangoAdminUrl={currentUser?.admin_url || ""}
             onPreviewStudent={isAdmin ? handleToggleAdminView : null}
           />
           <div style={{ flex: 1, overflow: "hidden" }}>{pages[adminPage]}</div>

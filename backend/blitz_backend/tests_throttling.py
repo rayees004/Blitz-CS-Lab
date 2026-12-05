@@ -86,15 +86,16 @@ class AuthenticatedUserLimitTests(ThrottleTestCase):
         self.assertEqual(self.get_as(self.alice, ip='10.0.1.99').status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
     @patch.dict(RATES, {'user': '3/minute'})
-    def test_works_with_token_authentication(self):
-        token = self.client.post('/api/auth/login/', {'email': 'alice@blitz.io', 'password': 'Alice#Pass2026'}, format='json').data['token']
+    def test_works_with_session_authentication(self):
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION=f'Token {token}')
+        login_res = client.post('/api/auth/login/', {'email': 'alice@blitz.io', 'password': 'Alice#Pass2026'}, format='json')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
         for _ in range(3):
             self.assertEqual(client.get('/api/auth/me/').status_code, status.HTTP_200_OK)
         self.assertEqual(client.get('/api/auth/me/').status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
 
+@override_settings(LOGIN_FAILURE_LIMIT=0)
 class AnonymousIPLimitTests(ThrottleTestCase):
     """
     DRF checks permissions before throttles, so anonymous requests to protected endpoints get
@@ -130,6 +131,7 @@ class AnonymousIPLimitTests(ThrottleTestCase):
         self.assertEqual(attempt('198.51.100.2').status_code, status.HTTP_400_BAD_REQUEST)
 
 
+@override_settings(LOGIN_FAILURE_LIMIT=0)
 class SensitiveEndpointTests(ThrottleTestCase):
     # Anonymous limit raised so the 21st attempt is refused by the login scope itself
     @patch.dict(RATES, {'anon': '100/minute'})
@@ -142,7 +144,7 @@ class SensitiveEndpointTests(ThrottleTestCase):
         # Another IP can still log in
         response = self.login(ip='10.0.0.10', password='Alice#Pass2026')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('token', response.data)
+        self.assertIn('sessionid', response.cookies)
 
     def test_password_change_limited_to_3_per_minute(self):
         admin = User.objects.create_user(username='admin', email='admin@blitz.io', password='x', user_type='admin')
@@ -188,10 +190,9 @@ class ExistingFunctionalityTests(ThrottleTestCase):
     """With real throttling on, normal use is unaffected."""
 
     def test_login_then_use_the_api(self):
-        response = self.login(password='Alice#Pass2026')
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION=f"Token {response.data['token']}")
+        response = client.post('/api/auth/login/', {'email': 'alice@blitz.io', 'password': 'Alice#Pass2026'}, format='json', REMOTE_ADDR='10.0.0.9')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         me = client.get('/api/auth/me/')
         self.assertEqual(me.status_code, status.HTTP_200_OK)
         self.assertEqual(me.data['user']['username'], 'alice')

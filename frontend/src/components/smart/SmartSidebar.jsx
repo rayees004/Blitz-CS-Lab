@@ -3,7 +3,6 @@ import {
   Home, GraduationCap, FlaskConical, CalendarDays, BookOpen,
   TrendingUp, Trophy, Award, Rocket, LogOut, LayoutDashboard, Eye, Shield, ExternalLink,
 } from "lucide-react";
-import { DJANGO_ADMIN_URL } from "../../api/client";
 import "./smart.css";
 
 // Smart UI icons per page (falls back to the item's own icon)
@@ -36,6 +35,7 @@ export default function SmartSidebar({
   viewMode = "student",
   tagline = "Learn • Practice • Grow",
   canAccessDjangoAdmin = false,
+  djangoAdminUrl = "",
 }) {
   const isStudentView = viewMode === "student";
 
@@ -99,13 +99,13 @@ export default function SmartSidebar({
       )}
 
       <div className="smart-foot">
-        {canAccessDjangoAdmin && (
+        {canAccessDjangoAdmin && djangoAdminUrl && (
           <a
             className="smart-foot-item is-django"
-            href={DJANGO_ADMIN_URL}
+            href={djangoAdminUrl}
             target="_blank"
             rel="noopener noreferrer"
-            title="Open Django Administration Portal (/admin/)"
+            title="Open Django Administration Portal"
           >
             <Shield size={15} color="#34d399" />
             <span className="smart-label">Django Admin</span>

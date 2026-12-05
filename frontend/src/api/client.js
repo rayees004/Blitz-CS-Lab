@@ -1,4 +1,4 @@
-import { getStoredToken, clearAuthSession, notifyAuthExpired } from './auth';
+import { clearAuthSession, fetchCurrentSession, getCsrfToken, notifyAuthExpired } from './auth';
 
 // Backend and API URLs configured via Vite environment variables (.env)
 export const API_BASE =
@@ -9,34 +9,28 @@ export const API_BASE =
     ? 'https://backend.decodexe.com/api'
     : '/api');
 
-export const DJANGO_ADMIN_URL =
-  import.meta.env.VITE_ADMIN_URL ||
-  (import.meta.env.VITE_BACKEND_URL
-    ? `${import.meta.env.VITE_BACKEND_URL.replace(/\/+$/, '')}/asdfg/hjkl/admin/`
-    : import.meta.env.PROD
-    ? 'https://backend.decodexe.com/asdfg/hjkl/admin/'
-    : '/asdfg/hjkl/admin/');
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
 /**
- * Returns standard authentication headers, automatically attaching the auth token if present.
+ * Returns standard request headers including CSRF token for cookie-authenticated requests.
  * @param {boolean} isMultipart
  * @returns {Record<string, string>}
  */
 export function authHeaders(isMultipart = false) {
-  const token = getStoredToken();
   const headers = {};
   if (!isMultipart) {
     headers['Content-Type'] = 'application/json';
   }
-  if (token) {
-    headers['Authorization'] = `Token ${token}`;
+  const csrf = getCsrfToken();
+  if (csrf) {
+    headers['X-CSRFToken'] = csrf;
   }
   return headers;
 }
 
 /**
  * Centralized response handler.
- * Checks for 401 Unauthorized or expired token responses, clears session and redirects/notifies to login.
+ * Checks for 401 Unauthorized responses, clears session state, and notifies app to show login.
  * @param {Response} res
  * @returns {Promise<any>}
  */
@@ -62,19 +56,30 @@ export async function handleApiResponse(res) {
 }
 
 /**
- * Authenticated fetch helper that automatically includes headers and handles 401 token expiry.
+ * Authenticated fetch helper using HttpOnly session cookies (credentials: 'include')
+ * and X-CSRFToken protection on state-changing requests.
  */
 export async function apiFetch(endpoint, options = {}) {
   const isMultipart = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const method = (options.method || 'GET').toUpperCase();
   const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+
+  if (!SAFE_METHODS.has(method) && !getCsrfToken()) {
+    await fetchCurrentSession();
+  }
 
   const headers = {
     ...authHeaders(isMultipart),
     ...(options.headers || {}),
   };
+  if (SAFE_METHODS.has(method)) {
+    delete headers['X-CSRFToken'];
+  }
 
   const response = await fetch(url, {
     ...options,
+    method,
+    credentials: 'include',
     headers,
   });
 

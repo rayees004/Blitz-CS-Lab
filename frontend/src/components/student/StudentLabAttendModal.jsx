@@ -18,7 +18,6 @@ import {
   unlockStudentLabHint,
   finalizeStudentLab
 } from "../../api/labs";
-import { getStoredUser } from "../../api/auth";
 import { useTimeLeft, formatTimeLeft } from "../../utils/labTime";
 
 // onSubmitted(result): optional; called when the last correct answer auto-submits the lab,

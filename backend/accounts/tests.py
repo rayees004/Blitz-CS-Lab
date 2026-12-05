@@ -1,13 +1,20 @@
-from django.test import TestCase
-from django.urls import reverse
+from django.conf import settings
+from django.core.cache import caches
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework import status
-from rest_framework.authtoken.models import Token
-from accounts.models import User
+from accounts.models import AuditLog, User
+
+TEST_THROTTLE_CACHE = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'throttle': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'accounts-tests'},
+}
 
 
+@override_settings(CACHES=TEST_THROTTLE_CACHE)
 class AuthApiTests(TestCase):
     def setUp(self):
+        caches['throttle'].clear()
         self.client = APIClient()
         self.admin = User.objects.create_user(
             username='admin',
@@ -36,7 +43,11 @@ class AuthApiTests(TestCase):
         }, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('token', response.data)
+        self.assertNotIn('token', response.data)
+        self.assertIn('csrf_token', response.data)
+        self.assertIn('admin_url', response.data)
+        self.assertIn('sessionid', response.cookies)
+        self.assertTrue(response.cookies['sessionid']['httponly'])
         self.assertEqual(response.data['user_type'], 'admin')
         self.assertEqual(response.data['user']['user_type'], 'admin')
         self.assertEqual(response.data['user']['email'], 'admin@blitzcyberlab.io')
@@ -48,14 +59,14 @@ class AuthApiTests(TestCase):
         }, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('token', response.data)
+        self.assertNotIn('token', response.data)
+        self.assertNotIn('admin_url', response.data)
+        self.assertIn('sessionid', response.cookies)
         self.assertEqual(response.data['user_type'], 'instructor')
         self.assertEqual(response.data['user']['user_type'], 'instructor')
         self.assertTrue(response.data['user']['is_admin'])
 
-        # Verify instructor can access admin endpoints (e.g. students list)
-        token = response.data['token']
-        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token}')
+        # Verify instructor can access admin endpoints (e.g. students list) via session cookie
         admin_res = self.client.get('/api/students/')
         self.assertEqual(admin_res.status_code, status.HTTP_200_OK)
 
@@ -75,16 +86,83 @@ class AuthApiTests(TestCase):
         }, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn('admin_url', response.data)
         self.assertEqual(response.data['user_type'], 'student')
 
-    def test_login_invalid_password(self):
+    def test_login_invalid_password_returns_uniform_error(self):
         response = self.client.post('/api/auth/login/', {
             'email': 'admin@blitzcyberlab.io',
             'password': 'WrongPassword'
         }, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('detail', response.data)
+        self.assertEqual(response.data, {'detail': 'Invalid credentials.'})
+
+    def test_unauthenticated_returns_401(self):
+        res = self.client.get('/api/auth/me/')
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_csrf_enforced_for_cookie_authenticated_writes(self):
+        csrf_client = APIClient(enforce_csrf_checks=True)
+        login_res = csrf_client.post('/api/auth/login/', {
+            'email': 'rohith@blitzcyberlab.io',
+            'password': 'Student@12345'
+        }, format='json')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        csrf_token = login_res.data['csrf_token']
+
+        # Missing CSRF header is rejected
+        denied = csrf_client.post('/api/auth/logout/', {}, format='json')
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Valid CSRF header succeeds
+        ok = csrf_client.post('/api/auth/logout/', {}, format='json', HTTP_X_CSRFTOKEN=csrf_token)
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
+
+    def test_cors_blocks_arbitrary_origin(self):
+        res = self.client.get('/api/auth/me/', HTTP_ORIGIN='https://evil.example')
+        self.assertNotIn('Access-Control-Allow-Origin', res)
+
+        allowed = self.client.get('/api/auth/me/', HTTP_ORIGIN='https://decodexe.com')
+        self.assertEqual(allowed.get('Access-Control-Allow-Origin'), 'https://decodexe.com')
+        self.assertEqual(allowed.get('Access-Control-Allow-Credentials'), 'true')
+
+    def test_old_admin_path_not_exposed_and_rotated_path_protected(self):
+        old_res = self.client.get('/asdfg/hjkl/admin/login/')
+        self.assertEqual(old_res.status_code, status.HTTP_404_NOT_FOUND)
+
+        rotated_url = '/' + settings.DJANGO_ADMIN_PATH.lstrip('/') + 'login/'
+        self.assertEqual(self.client.get(rotated_url).status_code, status.HTTP_200_OK)
+
+        with override_settings(ADMIN_ALLOWED_IPS=['203.0.113.10']):
+            blocked = self.client.get(rotated_url, REMOTE_ADDR='198.51.100.5')
+            self.assertEqual(blocked.status_code, status.HTTP_403_FORBIDDEN)
+            allowed = self.client.get(rotated_url, REMOTE_ADDR='203.0.113.10')
+            self.assertEqual(allowed.status_code, status.HTTP_200_OK)
+
+    def test_login_lockout_after_five_failures_preserves_classroom_peers(self):
+        for _ in range(5):
+            res = self.client.post('/api/auth/login/', {
+                'email': 'rohith@blitzcyberlab.io',
+                'password': 'WrongPassword'
+            }, format='json', REMOTE_ADDR='198.51.100.20')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 6th attempt (even with correct password) is locked out with 429
+        locked = self.client.post('/api/auth/login/', {
+            'email': 'rohith@blitzcyberlab.io',
+            'password': 'Student@12345'
+        }, format='json', REMOTE_ADDR='198.51.100.20')
+        self.assertEqual(locked.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertIn('Retry-After', locked)
+        self.assertTrue(AuditLog.objects.filter(action_type='AUTH_LOGIN', severity='WARNING').exists())
+
+        # Another student sharing the same classroom IP is NOT locked out
+        peer = self.client.post('/api/auth/login/', {
+            'email': 'instructor@blitzcyberlab.io',
+            'password': 'Instructor@12345'
+        }, format='json', REMOTE_ADDR='198.51.100.20')
+        self.assertEqual(peer.status_code, status.HTTP_200_OK)
 
     def test_role_access_flags_in_api(self):
         from accounts.serializers import UserSerializer
@@ -124,26 +202,24 @@ class AuthApiTests(TestCase):
         self.assertFalse(admin.site.has_permission(req_stu))
 
     def test_student_cannot_access_admin_endpoints(self):
-        # Authenticate as student
-        token_res = self.client.post('/api/auth/login/', {
+        # Authenticate as student via HttpOnly session cookie
+        login_res = self.client.post('/api/auth/login/', {
             'email': 'rohith@blitzcyberlab.io',
             'password': 'Student@12345'
         }, format='json')
-        student_token = token_res.data['token']
-        self.client.credentials(HTTP_AUTHORIZATION=f'Token {student_token}')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
 
         # Attempt to access admin dashboard API
         res = self.client.get('/api/students/')
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_instructor_cannot_create_admin_account(self):
-        # Authenticate as instructor
-        token_res = self.client.post('/api/auth/login/', {
+        # Authenticate as instructor via HttpOnly session cookie
+        login_res = self.client.post('/api/auth/login/', {
             'email': 'instructor@blitzcyberlab.io',
             'password': 'Instructor@12345'
         }, format='json')
-        instructor_token = token_res.data['token']
-        self.client.credentials(HTTP_AUTHORIZATION=f'Token {instructor_token}')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
 
         # Attempt to create an admin user
         res = self.client.post('/api/students/', {
@@ -246,15 +322,23 @@ class AccountStatusTests(TestCase):
         return self.client.patch(f'/api/students/{user.id}/', {'is_active': value}, format='json')
 
     def test_admin_can_deactivate_and_reactivate(self):
-        Token.objects.create(user=self.student)
+        student_client = APIClient()
+        self.assertEqual(
+            student_client.post('/api/auth/login/', {'email': 'rohith@blitzcyberlab.io', 'password': 'Student@12345'}, format='json').status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(student_client.get('/api/auth/me/').status_code, status.HTTP_200_OK)
+
         self.client.force_authenticate(self.admin)
         self.assertEqual(self._set_active(self.student, False).status_code, status.HTTP_200_OK)
         self.student.refresh_from_db()
         self.assertFalse(self.student.is_active)
-        self.assertFalse(Token.objects.filter(user=self.student).exists())
+        # Deactivated student's existing session is immediately revoked
+        self.assertEqual(student_client.get('/api/auth/me/').status_code, status.HTTP_401_UNAUTHORIZED)
 
         res = self.client.post('/api/auth/login/', {'email': 'rohith@blitzcyberlab.io', 'password': 'Student@12345'}, format='json')
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(res.data, {'detail': 'Invalid credentials.'})
 
         self.assertEqual(self._set_active(self.student, True).status_code, status.HTTP_200_OK)
         self.student.refresh_from_db()

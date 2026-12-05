@@ -1,9 +1,15 @@
+import logging
+
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
 from rest_framework.authtoken.models import Token
+from django.contrib.auth import login, logout
+from django.contrib.sessions.models import Session
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from .models import User, AuditLog
 from .serializers import (
     LoginSerializer,
@@ -17,7 +23,32 @@ from django.db.models import Q, Count
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from blitz_backend.pagination import paginate
-from blitz_backend.throttling import with_default_throttles, LoginRateThrottle, PasswordChangeRateThrottle
+from blitz_backend.security import (
+    clear_login_failures,
+    get_django_admin_url,
+    is_login_locked,
+    record_login_failure,
+)
+from blitz_backend.throttling import (
+    LoginRateThrottle,
+    PasswordChangeRateThrottle,
+    client_ip,
+    with_default_throttles,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def revoke_user_sessions(user):
+    """Deletes any legacy DRF tokens and active Django sessions for a user."""
+    Token.objects.filter(user=user).delete()
+    target_id = str(user.pk)
+    for session in Session.objects.filter(expire_date__gte=timezone.now()):
+        try:
+            if str(session.get_decoded().get('_auth_user_id')) == target_id:
+                session.delete()
+        except Exception:
+            continue
 
 
 class IsAdminOrStaff(IsAuthenticated):
@@ -40,10 +71,28 @@ class LoginView(APIView):
     throttle_classes = with_default_throttles(LoginRateThrottle)
 
     def post(self, request):
-        serializer = LoginSerializer(data=request.data)
+        ident = ''
+        if isinstance(request.data, dict):
+            ident = str(request.data.get('email') or request.data.get('username') or '').strip()
+
+        retry_after = is_login_locked(request, ident)
+        if retry_after:
+            return Response(
+                {'detail': 'Too many failed login attempts. Please try again later.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                headers={'Retry-After': str(retry_after)},
+            )
+
+        request._api_login_handled = True
+        serializer = LoginSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             user = serializer.validated_data['user']
-            token = serializer.validated_data['token']
+            clear_login_failures(request, ident)
+            if ident.lower() != user.username.lower():
+                clear_login_failures(request, user.username)
+
+            login(request, user)
+            csrf_token = get_token(request)
             user_data = UserSerializer(user).data
 
             record_audit_log(
@@ -57,25 +106,20 @@ class LoginView(APIView):
                 severity='INFO'
             )
 
-            return Response({
-                'token': token,
+            payload = {
                 'user': user_data,
                 'user_type': user_data['user_type'],
-                'message': 'Login successful'
-            }, status=status.HTTP_200_OK)
+                'csrf_token': csrf_token,
+                'message': 'Login successful',
+            }
+            if user.can_access_django_admin:
+                payload['admin_url'] = get_django_admin_url(request)
 
-        # Flatten errors for user-friendly display
-        errors = serializer.errors
-        error_msg = 'Authentication failed.'
-        if 'non_field_errors' in errors and errors['non_field_errors']:
-            error_msg = errors['non_field_errors'][0]
-        elif 'detail' in errors:
-            error_msg = errors['detail']
+            return Response(payload, status=status.HTTP_200_OK)
 
-        return Response({
-            'detail': error_msg,
-            'errors': errors
-        }, status=status.HTTP_400_BAD_REQUEST)
+        record_login_failure(request, ident)
+        logger.info('Failed API login attempt from ip=%s', client_ip(request))
+        return Response({'detail': 'Invalid credentials.'}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class CurrentUserView(APIView):
@@ -83,32 +127,34 @@ class CurrentUserView(APIView):
 
     def get(self, request):
         serializer = UserSerializer(request.user)
-        return Response({
+        payload = {
             'user': serializer.data,
-            'user_type': serializer.data['user_type']
-        }, status=status.HTTP_200_OK)
+            'user_type': serializer.data['user_type'],
+            'csrf_token': get_token(request),
+        }
+        if request.user.can_access_django_admin:
+            payload['admin_url'] = get_django_admin_url(request)
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        user = request.user
         record_audit_log(
             action_type='AUTH_LOGOUT',
-            description=f"User '{request.user.username}' logged out.",
+            description=f"User '{user.username}' logged out.",
             request=request,
-            actor=request.user,
+            actor=user,
             target_entity='User',
-            target_id=request.user.id,
-            target_name=request.user.username,
+            target_id=user.id,
+            target_name=user.username,
             severity='INFO'
         )
 
-        try:
-            token = Token.objects.get(user=request.user)
-            token.delete()
-        except Token.DoesNotExist:
-            pass
+        Token.objects.filter(user=user).delete()
+        logout(request)
 
         return Response({'message': 'Logged out successfully'}, status=status.HTTP_200_OK)
 
@@ -272,7 +318,7 @@ class StudentSetPasswordView(APIView):
         student.set_password(password)
         student.save(update_fields=['password'])
         # Sign the student out everywhere so the old password's sessions stop working
-        Token.objects.filter(user=student).delete()
+        revoke_user_sessions(student)
 
         name = student.get_full_name() or student.username
         record_audit_log(
@@ -330,8 +376,8 @@ class StudentDetailView(APIView):
 
             if 'is_active' in request.data and was_active != updated.is_active:
                 if not updated.is_active:
-                    # Sign the user out everywhere; TokenAuthentication also rejects inactive users
-                    Token.objects.filter(user=updated).delete()
+                    # Sign the user out everywhere; SessionAuthentication also rejects inactive users
+                    revoke_user_sessions(updated)
                 record_audit_log(
                     action_type='USER_UPDATE' if updated.is_active else 'USER_DELETE',
                     description=(
@@ -415,7 +461,7 @@ class StudentDetailView(APIView):
         # Soft delete: deactivate instead of hard-deleting
         student.is_active = False
         student.save()
-        Token.objects.filter(user=student).delete()
+        revoke_user_sessions(student)
 
         record_audit_log(
             action_type='USER_DELETE',

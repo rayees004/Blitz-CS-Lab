@@ -1,23 +1,48 @@
 import { API_BASE } from './client';
 
+let inMemoryCsrfToken = null;
+
+export function getCsrfToken() {
+  return inMemoryCsrfToken;
+}
+
+export function setCsrfToken(token) {
+  inMemoryCsrfToken = token || null;
+}
+
+export function clearLegacyStorage() {
+  try {
+    localStorage.removeItem('blitz_token');
+    localStorage.removeItem('blitz_user');
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function clearAuthSession() {
-  localStorage.removeItem('blitz_token');
-  localStorage.removeItem('blitz_user');
+  inMemoryCsrfToken = null;
+  clearLegacyStorage();
 }
 
 export function notifyAuthExpired() {
   window.dispatchEvent(new CustomEvent('blitz:auth_expired'));
 }
 
+function attachAdminUrl(data) {
+  if (!data?.user) return null;
+  return data.admin_url ? { ...data.user, admin_url: data.admin_url } : data.user;
+}
+
 export async function loginUser(identifier, password) {
   const payload = {
     email: identifier.includes('@') ? identifier.trim() : '',
-    username: !identifier.includes('@') ? identifier.trim() : identifier.trim(),
+    username: identifier.trim(),
     password,
   };
 
   const response = await fetch(`${API_BASE}/auth/login/`, {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
     },
@@ -30,85 +55,72 @@ export async function loginUser(identifier, password) {
     const errorMsg =
       data.detail ||
       (data.non_field_errors && data.non_field_errors[0]) ||
-      'Invalid email or password. Please try again.';
+      'Invalid credentials.';
     throw new Error(errorMsg);
   }
 
-  // Persist session
-  if (data.token) {
-    localStorage.setItem('blitz_token', data.token);
-    localStorage.setItem('blitz_user', JSON.stringify(data.user));
-  }
+  clearLegacyStorage();
+  setCsrfToken(data.csrf_token || null);
 
-  return data;
+  return {
+    ...data,
+    user: attachAdminUrl(data),
+  };
 }
 
 export async function logoutUser() {
-  const token = localStorage.getItem('blitz_token');
-  if (token) {
-    try {
-      await fetch(`${API_BASE}/auth/logout/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Token ${token}`,
-        },
-      });
-    } catch {
-      // Ignore network errors on logout
-    }
-  }
-  clearAuthSession();
-}
-
-export function getStoredUser() {
+  const csrf = getCsrfToken();
   try {
-    const userStr = localStorage.getItem('blitz_user');
-    return userStr ? JSON.parse(userStr) : null;
+    const headers = { 'Content-Type': 'application/json' };
+    if (csrf) {
+      headers['X-CSRFToken'] = csrf;
+    }
+    await fetch(`${API_BASE}/auth/logout/`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+    });
   } catch {
-    return null;
+    // Ignore network errors on logout
+  } finally {
+    clearAuthSession();
   }
-}
-
-export function getStoredToken() {
-  return localStorage.getItem('blitz_token');
 }
 
 /**
- * Validates the current stored token against the server to check if it has expired.
- * If expired or invalid (401), clears session and notifies listener to redirect to login.
+ * Checks whether the browser holds a valid HttpOnly session cookie on the backend
+ * and hydrates the in-memory CSRF token and current user profile.
  */
-export async function checkTokenValidity() {
-  const token = getStoredToken();
-  if (!token) {
-    return false;
-  }
-
+export async function fetchCurrentSession() {
   try {
-    const res = await fetch(`${API_BASE}/me/`, {
+    const res = await fetch(`${API_BASE}/auth/me/`, {
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Token ${token}`,
       },
     });
 
     if (res.status === 401) {
       clearAuthSession();
-      notifyAuthExpired();
-      return false;
+      return { valid: false, user: null };
     }
 
     if (!res.ok) {
-      return false;
+      return { valid: false, user: null };
     }
 
     const data = await res.json().catch(() => ({}));
-    if (data.user) {
-      localStorage.setItem('blitz_user', JSON.stringify(data.user));
-    }
-    return true;
+    setCsrfToken(data.csrf_token || null);
+    return {
+      valid: Boolean(data.user),
+      user: attachAdminUrl(data),
+    };
   } catch {
-    // Network glitch or server temporarily unreachable; keep local state
-    return true;
+    return { valid: false, networkError: true, user: null };
   }
+}
+
+export async function checkTokenValidity() {
+  const result = await fetchCurrentSession();
+  return result.valid;
 }

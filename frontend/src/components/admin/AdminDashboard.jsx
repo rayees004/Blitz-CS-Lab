@@ -5,10 +5,8 @@ import {
   RotateCcw, Check, X, Clock, Loader2, RefreshCw, BarChart3, ArrowRight,
 } from "lucide-react";
 import { DiffBadge } from "../common/Badge";
-import { LABS as MOCK_LABS } from "../../data/mockData";
 import { fetchLabs, createLab } from "../../api/labs";
 import { fetchAdminDashboardStats, reviewAdminRetakeRequest } from "../../api/students";
-import { DJANGO_ADMIN_URL } from "../../api/client";
 import AddLabModal from "./AddLabModal";
 import CompletionsChart from "./CompletionsChart";
 import SmartStatTile from "../smart/SmartStatTile";
@@ -51,18 +49,14 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
       ]);
 
       const serverLabs = labsData.results || [];
-      if (serverLabs.length > 0) {
-        setLabs(serverLabs);
-      } else {
-        setLabs(MOCK_LABS);
-      }
+      setLabs(serverLabs);
 
       if (statsData) {
         setDbStats(statsData);
       }
     } catch (err) {
-      console.warn("Could not fetch server data, falling back:", err);
-      setLabs(MOCK_LABS);
+      console.warn("Could not fetch server data:", err);
+      setLabs([]);
     } finally {
       setLoading(false);
     }
@@ -145,13 +139,13 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
           </div>
           <ShieldArt />
           <div className="smart-hero-actions">
-            {isAdmin && (
+            {isAdmin && currentUser?.admin_url && (
               <a
                 className="smart-btn-outline is-django"
-                href={DJANGO_ADMIN_URL}
+                href={currentUser.admin_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Access low-level Django model administration (/admin/)"
+                title="Access low-level Django model administration"
               >
                 <Shield size={13} /> Django Admin <ExternalLink size={11} style={{ opacity: 0.8 }} />
               </a>
@@ -309,38 +303,48 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
             </div>
 
             <div className="smart-lab-rows">
-              {displayLabs.map((l) => {
-                const qCount = l.questions?.length || l.question_count || 1;
-                const hCount = l.questions
-                  ? l.questions.reduce((acc, q) => acc + (q.hints?.length || 0), 0)
-                  : 1;
-
-                return (
-                  <div key={l.id} className="smart-lab-row">
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="smart-lab-row-name">{l.name}</div>
-                      <div className="smart-lab-row-meta">
-                        <span>{l.org || "BlitzLab"}</span>
-                        <span style={{ color: "#3fd8c8" }}>
-                          <HelpCircle size={11} /> {qCount} Qs
-                        </span>
-                        <span style={{ color: "#f5a623" }}>
-                          <Lightbulb size={11} /> {hCount} Hints
-                        </span>
-                        {l.subject_name && (
-                          <span
-                            className="smart-chip"
-                            style={{ maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "inline-block" }}
-                          >
-                            {l.subject_name}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <DiffBadge level={l.difficulty || l.diff || "Beginner"} />
+              {displayLabs.length === 0 ? (
+                <div className="smart-empty" style={{ padding: "24px 16px" }}>
+                  <FlaskConical size={22} color="#8a93a1" />
+                  <div className="smart-empty-title">No security labs yet</div>
+                  <div className="smart-empty-sub" style={{ marginBottom: 0 }}>
+                    Create your first practical lab to display it here.
                   </div>
-                );
-              })}
+                </div>
+              ) : (
+                displayLabs.map((l) => {
+                  const qCount = l.questions?.length || l.question_count || 1;
+                  const hCount = l.questions
+                    ? l.questions.reduce((acc, q) => acc + (q.hints?.length || 0), 0)
+                    : 1;
+
+                  return (
+                    <div key={l.id} className="smart-lab-row">
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="smart-lab-row-name">{l.name}</div>
+                        <div className="smart-lab-row-meta">
+                          <span>{l.org || "BlitzLab"}</span>
+                          <span style={{ color: "#3fd8c8" }}>
+                            <HelpCircle size={11} /> {qCount} Qs
+                          </span>
+                          <span style={{ color: "#f5a623" }}>
+                            <Lightbulb size={11} /> {hCount} Hints
+                          </span>
+                          {l.subject_name && (
+                            <span
+                              className="smart-chip"
+                              style={{ maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "inline-block" }}
+                            >
+                              {l.subject_name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <DiffBadge level={l.difficulty || l.diff || "Beginner"} />
+                    </div>
+                  );
+                })
+              )}
             </div>
 
             {onNavigate && (
