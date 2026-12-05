@@ -4,6 +4,7 @@ import {
 } from "lucide-react";
 import BlitzMark from "./BlitzMark";
 import LoginArt from "./LoginArt";
+import UserAgreementModal from "./UserAgreementModal";
 import { loginUser } from "../../api/auth";
 import "./login.css";
 
@@ -65,6 +66,7 @@ export default function Login({ onLogin, initialNotice }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(initialNotice || null);
+  const [policyPreviewOpen, setPolicyPreviewOpen] = useState(false);
 
   useEffect(() => {
     if (initialNotice) {
@@ -224,13 +226,33 @@ export default function Login({ onLogin, initialNotice }) {
             <p className="lg-note">
               <Info size={20} strokeWidth={1.8} aria-hidden="true" />
               <span>
-                By signing in you agree to use Blitz Cyber Lab's isolated lab environments only for
-                authorized training activity.
+                By signing in you agree to the{" "}
+                <button
+                  type="button"
+                  onClick={() => setPolicyPreviewOpen(true)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    padding: 0,
+                    color: "#f5a623",
+                    textDecoration: "underline",
+                    cursor: "pointer",
+                    font: "inherit",
+                    fontWeight: 600,
+                  }}
+                >
+                  Cyber E-Lab User Agreement &amp; Acceptable Use Policy
+                </button>
+                . Acceptance is required before entering the platform.
               </span>
             </p>
           </div>
         </section>
       </main>
+
+      {policyPreviewOpen && (
+        <UserAgreementModal mode="preview" onClose={() => setPolicyPreviewOpen(false)} />
+      )}
 
       <footer className="lg-footer">
         <div className="lg-footer-brand">

@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
-from .models import User
+from .models import CURRENT_POLICY_VERSION, User
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -9,6 +9,8 @@ class UserSerializer(serializers.ModelSerializer):
     can_access_django_admin = serializers.BooleanField(read_only=True)
     can_access_admin_dashboard = serializers.BooleanField(read_only=True)
     can_access_student_panel = serializers.BooleanField(read_only=True)
+    has_accepted_policy = serializers.BooleanField(source='has_accepted_current_policy', read_only=True)
+    current_policy_version = serializers.SerializerMethodField()
     full_name = serializers.SerializerMethodField()
     enrolled_courses = serializers.SerializerMethodField()
     courses_count = serializers.SerializerMethodField()
@@ -48,14 +50,22 @@ class UserSerializer(serializers.ModelSerializer):
             'courses_count',
             'enrolled_subjects',
             'subjects_count',
+            'has_accepted_policy',
+            'accepted_policy_version',
+            'accepted_policy_at',
+            'current_policy_version',
         ]
         read_only_fields = [
             'id', 'is_admin', 'can_access_django_admin', 'can_access_admin_dashboard',
             'can_access_student_panel', 'full_name', 'date_joined',
             'assigned_class_id', 'assigned_class_name', 'assigned_class_code', 'is_class_restricted',
             'enrolled_courses', 'courses_count',
-            'enrolled_subjects', 'subjects_count'
+            'enrolled_subjects', 'subjects_count',
+            'has_accepted_policy', 'accepted_policy_version', 'accepted_policy_at', 'current_policy_version',
         ]
+
+    def get_current_policy_version(self, obj):
+        return CURRENT_POLICY_VERSION
 
     def get_full_name(self, obj):
         name = f"{obj.first_name} {obj.last_name}".strip()

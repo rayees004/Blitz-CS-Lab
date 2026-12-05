@@ -11,7 +11,7 @@ from django.test import TestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from accounts.models import User
+from accounts.models import AuditLog, CURRENT_POLICY_VERSION, User
 
 TEST_CACHE = {
     'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
@@ -76,3 +76,51 @@ class SecurityRemediationTests(TestCase):
         res = self.client.get('/api/webhook/github-deploy/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.json()['status'], 'ok')
+
+    @override_settings(ENFORCE_POLICY_ACCEPTANCE=True)
+    def test_policy_acceptance_required_before_using_platform_apis(self):
+        student_client = APIClient()
+        login_res = student_client.post('/api/auth/login/', {
+            'email': 'secstudent@blitzcyberlab.io',
+            'password': 'Student#Pass2026',
+        }, format='json')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(login_res.data['user']['has_accepted_policy'])
+
+        # Platform APIs are blocked until the User Agreement is accepted
+        blocked = student_client.get('/api/student/labs/')
+        self.assertEqual(blocked.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(blocked.json()['code'], 'policy_not_accepted')
+
+        # /api/auth/me/ and /api/auth/logout/ remain reachable
+        self.assertEqual(student_client.get('/api/auth/me/').status_code, status.HTTP_200_OK)
+
+        # Reject missing/false acceptance
+        bad_accept = student_client.post('/api/auth/accept-policy/', {'accepted': False}, format='json')
+        self.assertEqual(bad_accept.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Accept policy
+        ok_accept = student_client.post('/api/auth/accept-policy/', {'accepted': True}, format='json')
+        self.assertEqual(ok_accept.status_code, status.HTTP_200_OK)
+        self.assertTrue(ok_accept.data['user']['has_accepted_policy'])
+        self.assertEqual(ok_accept.data['user']['accepted_policy_version'], CURRENT_POLICY_VERSION)
+        self.assertTrue(AuditLog.objects.filter(action_type='POLICY_ACCEPT', actor=self.student).exists())
+
+        # Platform APIs are now accessible
+        self.assertEqual(student_client.get('/api/student/labs/').status_code, status.HTTP_200_OK)
+
+    @override_settings(ENFORCE_POLICY_ACCEPTANCE=True)
+    def test_admin_url_withheld_until_policy_accepted(self):
+        admin_client = APIClient()
+        login_res = admin_client.post('/api/auth/login/', {
+            'email': 'secadmin@blitzcyberlab.io',
+            'password': 'Admin#Pass2026',
+        }, format='json')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        self.assertNotIn('admin_url', login_res.data)
+        self.assertEqual(admin_client.get('/api/students/').status_code, status.HTTP_403_FORBIDDEN)
+
+        accept_res = admin_client.post('/api/auth/accept-policy/', {'accepted': True}, format='json')
+        self.assertEqual(accept_res.status_code, status.HTTP_200_OK)
+        self.assertIn('admin_url', accept_res.data)
+        self.assertEqual(admin_client.get('/api/students/').status_code, status.HTTP_200_OK)

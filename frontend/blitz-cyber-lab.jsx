@@ -10,9 +10,10 @@ import { NAV_STUDENT, NAV_ADMIN, NAV_INSTRUCTOR } from "./src/data/mockData";
 import SmartSidebar from "./src/components/smart/SmartSidebar";
 import SmartTopbar from "./src/components/smart/SmartTopbar";
 import Login from "./src/components/auth/Login";
+import UserAgreementModal from "./src/components/auth/UserAgreementModal";
 import Placeholder from "./src/components/common/Placeholder";
 
-import { logoutUser, fetchCurrentSession, clearLegacyStorage } from "./src/api/auth";
+import { acceptUserPolicy, logoutUser, fetchCurrentSession, clearLegacyStorage } from "./src/api/auth";
 
 // Student Views
 import StudentDashboard from "./src/components/student/StudentDashboard";
@@ -75,6 +76,8 @@ export default function BlitzCyberLab() {
   const [submittedLab, setSubmittedLab] = useState(null);
 
   const [sessionNotice, setSessionNotice] = useState(null);
+  const [policySubmitting, setPolicySubmitting] = useState(false);
+  const [policyError, setPolicyError] = useState(null);
 
   React.useEffect(() => {
     clearLegacyStorage();
@@ -82,11 +85,18 @@ export default function BlitzCyberLab() {
     // 1. Listen for global session expiry / 401 unauthorized events
     const handleAuthExpired = () => {
       setCurrentUser(null);
+      setPolicyError(null);
       setSessionNotice("Your session has expired. Please log in again to continue.");
       setStage("login");
     };
 
+    const handlePolicyRequired = () => {
+      setPolicyError(null);
+      setCurrentUser((prev) => (prev ? { ...prev, has_accepted_policy: false } : prev));
+    };
+
     window.addEventListener("blitz:auth_expired", handleAuthExpired);
+    window.addEventListener("blitz:policy_required", handlePolicyRequired);
 
     // 2. On app load/refresh, hydrate session from HttpOnly cookie via backend
     let mounted = true;
@@ -105,11 +115,13 @@ export default function BlitzCyberLab() {
     return () => {
       mounted = false;
       window.removeEventListener("blitz:auth_expired", handleAuthExpired);
+      window.removeEventListener("blitz:policy_required", handlePolicyRequired);
     };
   }, []);
 
   const handleLogin = (role, user) => {
     setSessionNotice(null);
+    setPolicyError(null);
     if (user) {
       setCurrentUser(user);
       // Strictly enforce role-based entry:
@@ -123,6 +135,38 @@ export default function BlitzCyberLab() {
       }
     } else {
       setStage(role);
+    }
+  };
+
+  const handleAcceptPolicy = async () => {
+    setPolicySubmitting(true);
+    setPolicyError(null);
+    try {
+      const res = await acceptUserPolicy();
+      const updatedUser = res.user || (currentUser ? { ...currentUser, has_accepted_policy: true } : null);
+      setCurrentUser(updatedUser);
+      if (updatedUser?.user_type === "student") {
+        setStage("student");
+      } else if (updatedUser) {
+        setStage("admin");
+      }
+    } catch (err) {
+      setPolicyError(err.message || "Unable to accept the User Agreement. Please try again.");
+    } finally {
+      setPolicySubmitting(false);
+    }
+  };
+
+  const handleDeclinePolicy = async () => {
+    setPolicySubmitting(true);
+    setPolicyError(null);
+    try {
+      await logoutUser();
+    } finally {
+      setPolicySubmitting(false);
+      setCurrentUser(null);
+      setSessionNotice("You must accept the Cyber E-Lab User Agreement & Acceptable Use Policy to use the platform.");
+      setStage("login");
     }
   };
 
@@ -179,6 +223,23 @@ export default function BlitzCyberLab() {
     return (
       <div style={{ fontFamily: sans }}>
         <Login onLogin={handleLogin} initialNotice={sessionNotice} />
+      </div>
+    );
+  }
+
+  // Mandatory User Agreement gate: platform cannot be entered or used until accepted
+  if (currentUser && !currentUser.has_accepted_policy) {
+    return (
+      <div style={{ fontFamily: sans }}>
+        <Login onLogin={handleLogin} initialNotice={sessionNotice} />
+        <UserAgreementModal
+          mode="gate"
+          user={currentUser}
+          onAccept={handleAcceptPolicy}
+          onDecline={handleDeclinePolicy}
+          loading={policySubmitting}
+          error={policyError}
+        />
       </div>
     );
   }

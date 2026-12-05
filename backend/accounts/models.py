@@ -1,6 +1,8 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 
+CURRENT_POLICY_VERSION = '2026-12-05'
+
 
 class User(AbstractUser):
     USER_TYPE_CHOICES = (
@@ -43,6 +45,17 @@ class User(AbstractUser):
         ),
         default='unrestricted',
         help_text='Access mode: class_based restricts labs to assigned class; unrestricted gives access to all labs'
+    )
+    accepted_policy_version = models.CharField(
+        max_length=32,
+        blank=True,
+        default='',
+        help_text='Version of the User Agreement & Acceptable Use Policy accepted by the user'
+    )
+    accepted_policy_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text='UTC timestamp when the user accepted the current policy'
     )
 
     def save(self, *args, **kwargs):
@@ -96,6 +109,13 @@ class User(AbstractUser):
         """Student panel is accessible to students and admins."""
         return bool(self.is_active and (self.user_type in ('student', 'admin') or self.is_superuser))
 
+    @property
+    def has_accepted_current_policy(self):
+        return bool(
+            self.accepted_policy_version == CURRENT_POLICY_VERSION
+            and self.accepted_policy_at is not None
+        )
+
     def __str__(self):
         return f"{self.username} ({self.user_type})"
 
@@ -113,6 +133,7 @@ class AuditLog(models.Model):
         ('LAB_ACCESS_UNBLOCK', 'Lab Access Unblocked'),
         ('AUTH_LOGIN', 'User Logged In'),
         ('AUTH_LOGOUT', 'User Logged Out'),
+        ('POLICY_ACCEPT', 'User Agreement Accepted'),
         ('COURSE_CREATE', 'Course Created'),
         ('COURSE_UPDATE', 'Course Updated'),
         ('COURSE_DELETE', 'Course Deactivated'),

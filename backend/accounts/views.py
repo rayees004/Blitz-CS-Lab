@@ -10,7 +10,7 @@ from django.contrib.sessions.models import Session
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from .models import User, AuditLog
+from .models import CURRENT_POLICY_VERSION, User, AuditLog
 from .serializers import (
     LoginSerializer,
     UserSerializer,
@@ -112,7 +112,7 @@ class LoginView(APIView):
                 'csrf_token': csrf_token,
                 'message': 'Login successful',
             }
-            if user.can_access_django_admin:
+            if user.can_access_django_admin and user.has_accepted_current_policy:
                 payload['admin_url'] = get_django_admin_url(request)
 
             return Response(payload, status=status.HTTP_200_OK)
@@ -132,7 +132,50 @@ class CurrentUserView(APIView):
             'user_type': serializer.data['user_type'],
             'csrf_token': get_token(request),
         }
-        if request.user.can_access_django_admin:
+        if request.user.can_access_django_admin and request.user.has_accepted_current_policy:
+            payload['admin_url'] = get_django_admin_url(request)
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class AcceptPolicyView(APIView):
+    """
+    POST /api/auth/accept-policy/
+    Records explicit acceptance of the Cyber E-Lab User Agreement & Acceptable Use Policy.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if request.data.get('accepted') is not True:
+            return Response(
+                {'detail': 'You must select "I Agree" to accept the User Agreement & Acceptable Use Policy.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = request.user
+        user.accepted_policy_version = CURRENT_POLICY_VERSION
+        user.accepted_policy_at = timezone.now()
+        user.save(update_fields=['accepted_policy_version', 'accepted_policy_at'])
+
+        record_audit_log(
+            action_type='POLICY_ACCEPT',
+            description=f"User '{user.username}' accepted Cyber E-Lab User Agreement ({CURRENT_POLICY_VERSION}).",
+            request=request,
+            actor=user,
+            target_entity='User',
+            target_id=user.id,
+            target_name=user.username,
+            severity='INFO',
+            details={'policy_version': CURRENT_POLICY_VERSION},
+        )
+
+        user_data = UserSerializer(user).data
+        payload = {
+            'user': user_data,
+            'user_type': user_data['user_type'],
+            'csrf_token': get_token(request),
+            'message': 'User Agreement accepted.',
+        }
+        if user.can_access_django_admin:
             payload['admin_url'] = get_django_admin_url(request)
         return Response(payload, status=status.HTTP_200_OK)
 

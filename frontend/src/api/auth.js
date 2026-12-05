@@ -28,6 +28,10 @@ export function notifyAuthExpired() {
   window.dispatchEvent(new CustomEvent('blitz:auth_expired'));
 }
 
+export function notifyPolicyRequired() {
+  window.dispatchEvent(new CustomEvent('blitz:policy_required'));
+}
+
 function attachAdminUrl(data) {
   if (!data?.user) return null;
   return data.admin_url ? { ...data.user, admin_url: data.admin_url } : data.user;
@@ -118,6 +122,40 @@ export async function fetchCurrentSession() {
   } catch {
     return { valid: false, networkError: true, user: null };
   }
+}
+
+export async function acceptUserPolicy() {
+  if (!getCsrfToken()) {
+    await fetchCurrentSession();
+  }
+  const csrf = getCsrfToken();
+  const headers = { 'Content-Type': 'application/json' };
+  if (csrf) {
+    headers['X-CSRFToken'] = csrf;
+  }
+
+  const response = await fetch(`${API_BASE}/auth/accept-policy/`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify({ accepted: true }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    clearAuthSession();
+    notifyAuthExpired();
+    throw new Error(data.detail || 'Session expired. Please log in again.');
+  }
+  if (!response.ok) {
+    throw new Error(data.detail || 'Unable to record policy acceptance. Please try again.');
+  }
+
+  setCsrfToken(data.csrf_token || csrf || null);
+  return {
+    ...data,
+    user: attachAdminUrl(data),
+  };
 }
 
 export async function checkTokenValidity() {

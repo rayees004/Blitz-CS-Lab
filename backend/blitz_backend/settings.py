@@ -75,6 +75,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'blitz_backend.middleware.PolicyAcceptanceMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -238,6 +239,9 @@ ADMIN_ALLOWED_IPS = [ip.strip() for ip in _admin_ips.split(',') if ip.strip()]
 # Login brute-force lockout (5 consecutive failures -> 15-minute lockout)
 LOGIN_FAILURE_LIMIT = int(os.getenv('LOGIN_FAILURE_LIMIT', '5'))
 LOGIN_LOCKOUT_SECONDS = int(os.getenv('LOGIN_LOCKOUT_SECONDS', '900'))
+
+# Enforce User Agreement acceptance before accessing platform APIs in live environments
+ENFORCE_POLICY_ACCEPTANCE = os.getenv('ENFORCE_POLICY_ACCEPTANCE', str(not IS_TESTING)).lower() in ('true', '1', 't')
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [

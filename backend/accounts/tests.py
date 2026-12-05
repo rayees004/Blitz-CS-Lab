@@ -45,12 +45,18 @@ class AuthApiTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertNotIn('token', response.data)
         self.assertIn('csrf_token', response.data)
-        self.assertIn('admin_url', response.data)
+        self.assertFalse(response.data['user']['has_accepted_policy'])
+        self.assertNotIn('admin_url', response.data)
         self.assertIn('sessionid', response.cookies)
         self.assertTrue(response.cookies['sessionid']['httponly'])
         self.assertEqual(response.data['user_type'], 'admin')
         self.assertEqual(response.data['user']['user_type'], 'admin')
         self.assertEqual(response.data['user']['email'], 'admin@blitzcyberlab.io')
+
+        accept_res = self.client.post('/api/auth/accept-policy/', {'accepted': True}, format='json')
+        self.assertEqual(accept_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(accept_res.data['user']['has_accepted_policy'])
+        self.assertIn('admin_url', accept_res.data)
 
     def test_instructor_login_and_admin_permission_success(self):
         response = self.client.post('/api/auth/login/', {

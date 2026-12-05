@@ -1,4 +1,10 @@
-import { clearAuthSession, fetchCurrentSession, getCsrfToken, notifyAuthExpired } from './auth';
+import {
+  clearAuthSession,
+  fetchCurrentSession,
+  getCsrfToken,
+  notifyAuthExpired,
+  notifyPolicyRequired,
+} from './auth';
 
 // Backend and API URLs configured via Vite environment variables (.env)
 export const API_BASE =
@@ -6,8 +12,8 @@ export const API_BASE =
   (import.meta.env.VITE_BACKEND_URL
     ? `${import.meta.env.VITE_BACKEND_URL.replace(/\/+$/, '')}/api`
     : import.meta.env.PROD
-    ? 'https://backend.decodexe.com/api'
-    : '/api');
+      ? 'https://backend.decodexe.com/api'
+      : '/api');
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
@@ -42,6 +48,10 @@ export async function handleApiResponse(res) {
     notifyAuthExpired();
     const msg = data.detail || 'Session expired. Please log in again.';
     throw new Error(msg);
+  }
+
+  if (res.status === 403 && data?.code === 'policy_not_accepted') {
+    notifyPolicyRequired();
   }
 
   if (!res.ok) {
