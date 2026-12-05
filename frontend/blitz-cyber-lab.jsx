@@ -157,19 +157,6 @@ export default function BlitzCyberLab() {
     }
   };
 
-  const handleDeclinePolicy = async () => {
-    setPolicySubmitting(true);
-    setPolicyError(null);
-    try {
-      await logoutUser();
-    } finally {
-      setPolicySubmitting(false);
-      setCurrentUser(null);
-      setSessionNotice("You must accept the Cyber E-Lab User Agreement & Acceptable Use Policy to use the platform.");
-      setStage("login");
-    }
-  };
-
   const handleLogout = async () => {
     await logoutUser();
     setCurrentUser(null);
@@ -227,16 +214,15 @@ export default function BlitzCyberLab() {
     );
   }
 
-  // Mandatory User Agreement gate: platform cannot be entered or used until accepted
+  // Mandatory User Agreement gate: platform is not opened until accepted;
+  // render only the User Agreement reading interface with the accept button.
   if (currentUser && !currentUser.has_accepted_policy) {
     return (
       <div style={{ fontFamily: sans }}>
-        <Login onLogin={handleLogin} initialNotice={sessionNotice} />
         <UserAgreementModal
           mode="gate"
           user={currentUser}
           onAccept={handleAcceptPolicy}
-          onDecline={handleDeclinePolicy}
           loading={policySubmitting}
           error={policyError}
         />

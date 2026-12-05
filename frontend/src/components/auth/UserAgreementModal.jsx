@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ShieldCheck, FileText, CheckCircle2, AlertCircle, LogOut, X, Loader2 } from "lucide-react";
+import { ShieldCheck, FileText, CheckCircle2, AlertCircle, X, Loader2 } from "lucide-react";
 import { C, sans, mono } from "../../constants/theme";
 
 const POLICY_SECTIONS = [
@@ -185,7 +185,6 @@ export default function UserAgreementModal({
   mode = "gate",
   user = null,
   onAccept = null,
-  onDecline = null,
   onClose = null,
   loading = false,
   error = null,
@@ -202,8 +201,8 @@ export default function UserAgreementModal({
         position: "fixed",
         inset: 0,
         zIndex: 9999,
-        background: "rgba(6, 9, 14, 0.88)",
-        backdropFilter: "blur(8px)",
+        background: isGate ? C.void : "rgba(6, 9, 14, 0.88)",
+        backdropFilter: isGate ? "none" : "blur(8px)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -482,83 +481,61 @@ export default function UserAgreementModal({
                 </span>
               </label>
 
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 12 }}>
+                  <button
+                    type="button"
+                    onClick={onAccept}
+                    disabled={!checked || loading}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                      padding: "11px 26px",
+                      borderRadius: 8,
+                      border: "none",
+                      background: !checked || loading ? "rgba(245, 166, 35, 0.35)" : C.amber,
+                      color: !checked || loading ? C.mid : "#0A0D12",
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      cursor: !checked || loading ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 size={15} className="smart-spin" />
+                        Recording Acceptance...
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={16} />
+                        I Agree
+                      </>
+                    )}
+                  </button>
+                </div>
+              </>
+              ) : (
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
                 <button
                   type="button"
-                  onClick={onDecline}
-                  disabled={loading}
+                  onClick={onClose}
                   style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 7,
-                    padding: "10px 16px",
-                    borderRadius: 8,
-                    background: "transparent",
-                    border: `1px solid ${C.borderLight}`,
-                    color: C.mid,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: loading ? "not-allowed" : "pointer",
-                  }}
-                >
-                  <LogOut size={14} />
-                  Decline &amp; Sign Out
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onAccept}
-                  disabled={!checked || loading}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                    padding: "10px 22px",
+                    padding: "9px 20px",
                     borderRadius: 8,
                     border: "none",
-                    background: !checked || loading ? "rgba(245, 166, 35, 0.35)" : C.amber,
-                    color: !checked || loading ? C.mid : "#0A0D12",
-                    fontSize: 13.5,
+                    background: C.amber,
+                    color: "#0A0D12",
+                    fontSize: 13,
                     fontWeight: 700,
-                    cursor: !checked || loading ? "not-allowed" : "pointer",
+                    cursor: "pointer",
                   }}
                 >
-                  {loading ? (
-                    <>
-                      <Loader2 size={15} className="smart-spin" />
-                      Recording Acceptance...
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 size={16} />
-                      I Agree
-                    </>
-                  )}
+                  Close
                 </button>
               </div>
-            </>
-          ) : (
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                onClick={onClose}
-                style={{
-                  padding: "9px 20px",
-                  borderRadius: 8,
-                  border: "none",
-                  background: C.amber,
-                  color: "#0A0D12",
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                Close
-              </button>
-            </div>
           )}
+            </div>
         </div>
       </div>
-    </div>
-  );
+      );
 }
